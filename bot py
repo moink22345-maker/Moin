@@ -1,0 +1,78 @@
+import os
+import logging
+from telegram import Update
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+import google.generativeai as genai
+
+# লগিং চালু করা যাতে সার্ভারে সব কিছু দেখা যায়
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+# এনভায়রনমেন্ট ভেরিয়েবল থেকে টোকেন ও এপিআই কি নেওয়া
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+
+# Gemini AI কনফিগার করা
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
+    model = genai.GenerativeModel("gemini-1.5-flash")
+else:
+    model = None
+    logger.warning("GEMINI_API_KEY পাওয়া যায়নি!")
+
+# /start কমান্ডের জন্য ফাংশন
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_name = update.effective_user.first_name
+    welcome_text = (
+        f"হ্যালো {user_name}! 👋\n"
+        "আমি তোমার এআই অ্যাসিস্ট্যান্ট বট। তুমি আমাকে যেকোনো প্রশ্ন করতে পারো—বাংলা বা ইংরেজিতে। "
+        "পড়াশোনা, কোডিং, বা যেকোনো বিষয় লিখে পাঠাও, আমি উত্তর দিয়ে দেব!"
+    )
+    await update.message.reply_text(welcome_text)
+
+# সাধারণ যেকোনো মেসেজের উত্তর দেওয়ার ফাংশন (Gemini AI ব্যবহার করে)
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_text = update.message.text
+    
+    if not model:
+        await update.message.reply_text("দুঃখিত, সার্ভারে GEMINI_API_KEY সেট করা নেই।")
+        return
+
+    try:
+        # বটটি যে উত্তর তৈরি করছে তা দেখাতে 'typing...' অ্যাকশন পাঠানো
+        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+        
+        # Gemini AI থেকে উত্তর নেওয়া
+        prompt = f"তুমি একজন বন্ধুত্বপূর্ণ ও বুদ্ধিমান বাংলা এআই অ্যাসিস্ট্যান্ট। সহজ ও পরিষ্কার ভাষায় উত্তর দাও:\n\nপ্রশ্ন: {user_text}"
+        response = model.generate_content(prompt)
+        
+        if response and response.text:
+            await update.message.reply_text(response.text)
+        else:
+            await update.message.reply_text("দুঃখিত, আমি এই মুহূর্তে উত্তরটি তৈরি করতে পারিনি।")
+            
+    except Exception as e:
+        logger.error(f"Error generating response: {e}")
+        await update.message.reply_text("একটু সমস্যা হয়েছে, অনুগ্রহ করে একটু পর আবার চেষ্টা করো।")
+
+def main():
+    if not TELEGRAM_TOKEN:
+        logger.error("TELEGRAM_TOKEN পাওয়া যায়নি! Render-এর Environment Variables চেক করো।")
+        return
+
+    # অ্যাপ্লিকেশন তৈরি করা
+    app = Application.builder().token(TELEGRAM_TOKEN).build()
+
+    # কমান্ড ও মেসেজ হ্যান্ডেলার যুক্ত করা
+    app.add_handler(CommandHandler("start", start_command))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+    # বট চালু করা
+    logger.info("বট সফলভাবে চালু হয়েছে এবং মেসেজের জন্য অপেক্ষা করছে...")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == "__main__":
+    main()
